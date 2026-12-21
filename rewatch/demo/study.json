@@ -1,0 +1,1 @@
+{ "rounds": 4, "words": [["CAT", "mammal"], ["SALMON", "fish"], ["WHALE", "mammal"]], "note": "The demo reads this file when it opens, to show that Rewatch keeps what the server answers and gives it back in the replay." }
