@@ -7,6 +7,7 @@
 | Field | What it holds |
 |---|---|
 | `rewatch` | The version of Rewatch that recorded the session. |
+| `format` | The format of the data. `2` since 23 December 2026: the state of the page is kept with the events (see "The state of the page"). A file without this field was made before: it still replays, with the words, the pictures and the named steps compared only. |
 | `credit` | One sentence: who made Rewatch (Himalaya Girard), its licence, and how to cite it. |
 | `started` | The date and time the page opened (UTC). |
 | `time_origin` | The same moment in milliseconds since 1 January 1970. Every `t` below is counted from it. |
@@ -27,18 +28,18 @@
 
 ## The events
 
-Each event has `t` (milliseconds since the page opened), `e` (its kind), and the fields of its kind. `tg` is the element concerned, as a CSS path. `u: 1` means the event was made by code, not by a person.
+Each event has `t` (milliseconds since the page opened), `e` (its kind), and the fields of its kind. `tg` is the element concerned, as a CSS path. `u: 1` means the event was made by code, not by a person. A key going down, a press, a release, a click and a field change made by a person also have `el`, `af` and sometimes `an` (see "The state of the page").
 
 | Kind | Fields |
 |---|---|
 | `open` | Rewatch started. `nav` (navigate, reload, back_forward), `wd`, `ht`. `first_script: false` when a library was loaded before Rewatch. |
 | `dom_ready`, `loaded` | The page is read; the page and its files are loaded. |
 | `keydown`, `keyup` | `k` the key, `c` the physical key, `kc` its old numeric code, `r: 1` when held, `m` the modifiers (S shift, C ctrl, A alt, M meta), `tg`. |
-| `input` | A field changed. `v` the whole text or value after the change (pasted text included), or `on` for a box; for a text already 20 characters long, `ad` (what this key added at its end) or `cut` (how many characters it took off its end) in place of `v`; `it` how (insertText, deleteContentBackward, insertFromPaste...); `ty` the kind of field when it is not plain text. A password gives `len` only, a file field `files` (how many) only. |
+| `input` | A field changed. `v` the whole text or value after the change (pasted text included), or `on` for a box; `sel` for a menu where several lines can be chosen (the numbers of the chosen lines, from 0); for a text already 20 characters long, `ad` (what this key added at its end) or `cut` (how many characters it took off its end) in place of `v`; `it` how (insertText, deleteContentBackward, insertFromPaste...); `ty` the kind of field when it is not plain text. A password gives `len` only, a file field `files` (how many) only. |
 | `change` | A field was committed (a menu, a slider, a box): `v` or `on`, and `ty`, `len` or `files` as for `input`. |
-| `pointerdown`, `pointerup` | `x`, `y` in pixels of the window, `b` the button when not the main one, `pt` for touch or pen, `tg`. |
-| `click`, `dblclick`, `contextmenu` | `x`, `y`, `tg`, `b` and `pt` as for a press, and for a click `txt`, the text of the button or link. |
-| `move` | The pointer's place: `x`, `y`. One every 50 ms by default, every position while a button is held, the first one on each new element, and the latest one right before a key. |
+| `pointerdown`, `pointerup` | `x`, `y` in pixels of the window, `b` the button when not the main one, `pt` for touch or pen, `m` the modifiers held (as for a key), `tg`. `nm: 1` when the browser gave the page no `mousedown` (or `mouseup`) after it: a press on a disabled button, or a press the study cancelled. The replay then makes none either. |
+| `click`, `dblclick`, `contextmenu` | `x`, `y`, `tg`, `b`, `pt` and `m` as for a press, and for a click `txt`, the text of the button or link, and `dt: 2` for the second click of a double click. |
+| `move` | The pointer's place: `x`, `y`. One every 50 ms by default, every position while a button is held, the first one on each new element (with `ov`: the tag, id and classes of that element), and the latest one right before a key. |
 | `scroll` | `tg`, `top`, `left`, `max`. |
 | `resize` | `wd`, `ht`, `dpr`. |
 | `window_blur`, `window_focus` | The browser window lost the keyboard, or has it again. |
@@ -48,7 +49,8 @@ Each event has `t` (milliseconds since the page opened), `e` (its kind), and the
 | `leave`, `return` | The participant left (`reason`) and came back (`reason`, `ms` away). `quiet: 1` when the guard was not on. |
 | `paste`, `copy`, `cut` | `tg`, `len`: the number of characters, never the text. |
 | `focusin` | A field got the keyboard: `tg`. |
-| `screen` | What is on screen changed: `h` a fingerprint of the words and of the pictures shown, `words`, `txt` the first 160 characters of the words. |
+| `screen` | What is on screen changed: `h` a fingerprint of the words and of the pictures shown, `words`, `txt` the first 160 characters of the words. Since format 2 also `s`, `y` and `rd` (see "The state of the page"). |
+| `state` | The state of the page changed and its words did not (a dot was lit, a box ticked, a value typed): `h`, `s`, `y`, `rd` as in `screen`. |
 | `mark` | A step named by the study: `name`, then the study's own fields (plain data only; a field named `t`, `e` or `name` is not kept). |
 | `note` | Something else the study kept with `Rewatch.note()`: `name`, then its fields. |
 | `trap` | A hidden sentence was made for a question (when the study called `Rewatch.hiddenSentence`, which can be well before the question is shown): `key`, `word`. |
@@ -62,6 +64,24 @@ Each event has `t` (milliseconds since the page opened), `e` (its kind), and the
 | `error` | An error in the page: `msg`, `src`, `line`. |
 | `end` | `Rewatch.finish()` was called. |
 | `pagehide`, `beforeunload`, `online`, `offline` | As named. |
+
+## The state of the page
+
+The words on screen do not tell everything a participant did. A click that lights one dot of a rating scale changes a class, not a word. Since format 2 the state is kept in two ways, and the replay compares both.
+
+With each key going down, press, release, click and field change made by a person:
+
+- `el` is the element as the event reached it, before the study answered. A short text in seven parts separated by `|`: what is ticked, selected or disabled (`c`, `d`, `s`, and `i` with a number for each chosen line of a menu); a fingerprint of its value, for a field (`*` for a secret field); a fingerprint of its other attributes; of its style; of its first 200 characters of text; of the elements it sits in (up to four: their tag, id, classes and style); then its own tag, id and classes, in clear.
+- `af` is the same element once the study had answered the event (its handlers, and what they started at once), in the same form: `=` when nothing of it changed, `gone` when it is no longer in the page. It is left out when that look could not be taken (the study ended first).
+- `an` says how many other events (pointer moves left out) and timer runs were noted between the event and that look, when there were any: the replay looks at the same moment.
+
+With each `screen` and `state` event:
+
+- `s` is a fingerprint of the state of the whole page: for each element its tag, id and classes, what is ticked, selected or disabled, the value of a field, and its attributes (up to 6,000 elements).
+- `y` is a fingerprint of the styles written on the elements themselves (a colour or a place that the study's code sets). A style is read without the prefix some browsers add to a property (`-webkit-user-select` is read as `user-select`). Two families of browsers can still write the same style in other words: replayed in another family than the participant's, a difference in styles alone is given as a thing to know, not as a difference.
+- `rd` is how many random numbers the study had drawn from `Math.random()`.
+
+A fingerprint is a short number made from the text (8 hexadecimal characters): it tells whether two texts are the same, not what they are. Nothing of a part marked `data-rewatch="private"` is in `el`, `af`, `s` or `y`, and no value of a secret field.
 
 ## The timers
 
@@ -136,3 +156,15 @@ After independent readings of the code, the guide and real sessions:
 - `click` keeps the words of a button, a link or a label, never the value of a field (a file name, an e-mail address).
 - `error` keeps the name of the file, without its query.
 - After the event `end`, no random number, date or clock reading is kept either.
+
+## Changes on 23 December 2026
+
+After an audit of every way a replay could show something the participant did not do (see `AUDIT_2026-12-23.md`):
+
+- `format: 2` at the top of the file. A file without it still replays; the replay page then says that the state of the page was not compared.
+- `el`, `af` and `an` on each key going down, press, release, click and field change made by a person, and `s`, `y`, `rd` on each `screen` event: see "The state of the page". The new event `state` is written when the state changed and the words did not.
+- `sel` on the `input` and `change` of a menu where several lines can be chosen: before, only the first chosen line was kept, and the replay lost the others.
+- `m` on presses, releases and clicks (shift, ctrl, alt or meta held), and `dt` on the second click of a double click: before, the replay gave every click with no modifier and a count of 1.
+- `nm: 1` on a press or a release that the browser did not follow with a mouse event (a disabled button): before, the replay gave the study a `mousedown` that the session never had.
+- `ov` on the first pointer position on each new element.
+- A file is a little larger: about 40 to 90 characters more for each key and click, and about 60 for each `state` event (at most one every 300 ms while the state changes).

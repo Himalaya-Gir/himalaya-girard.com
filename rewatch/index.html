@@ -738,16 +738,20 @@ Rewatch.enterFullscreen().then(() =&gt; jsPsych.run([trial, openQuestion, attent
     </table></div>
   </div></details>
   <details class="fold" id="faithful"><summary><span>Is the replay faithful?</span></summary><div class="inside">
-    <p>The replay checks itself. During the real session, Rewatch notes what is on screen each time it changes. The replay page compares what it shows with those notes.</p>
+    <p>The replay checks itself. During the real session, Rewatch notes what is on screen each time it changes, and the state of what each key and click touched. The replay page compares what it shows with those notes.</p>
     <h3>It compares</h3>
     <ul class="sq">
       <li>the words on the page;</li>
       <li>the pictures, by their address;</li>
-      <li>your named steps, in order, with their fields.</li>
+      <li>your named steps, in order, with their fields;</li>
+      <li>the state of the page: the classes of each element, the value of each field, what is ticked, selected or disabled, the attributes, and the styles your code writes on an element;</li>
+      <li>for each key, click and field change: the element it reached, and how your study left that element (a dot that is lit, a box that is ticked);</li>
+      <li>how many random numbers your study has drawn.</li>
     </ul>
+    <p>The last three need a session recorded since 23 December 2026, and this <code>rewatch.js</code> in the copy of your study. For an older session the page says that the state was not compared.</p>
     <h3>It does not compare</h3>
     <ul class="sq">
-      <li>the layout and the colours;</li>
+      <li>the layout, and the colours and places that come from a style sheet;</li>
       <li>a video;</li>
       <li>what is drawn on a canvas (a picture file drawn on it is compared);</li>
       <li>a picture file replaced by another one with the same name.</li>
@@ -755,7 +759,10 @@ Rewatch.enterFullscreen().then(() =&gt; jsPsych.run([trial, openQuestion, attent
     <h3>What it says</h3>
     <ul class="sq">
       <li>"Yes so far", then "Yes, to the end".</li>
-      <li>If the replay stops matching, it says so, with the time.</li>
+      <li>If the replay stops matching, it says so, and lists what differs, each with its time and its step. A red triangle marks the place on the timeline.</li>
+      <li>A key or a click whose element is not in the page is given to nothing else, and the page says so. It never guesses another element.</li>
+      <li>Under "To know", it lists what may not matter: the pointer drawn beside what was clicked because the page is laid out another way, an answer of your server that was not kept, a style that another browser than the participant's writes in other words.</li>
+      <li>"Save this check" saves what the page found as a small file. Put it next to your data: <code>summary.py</code> then shows it for each session, in the column <code>replay_check</code>.</li>
       <li>If some timers of the study did not run in the replay, it says how many and from when.</li>
       <li>If there is nothing to compare (no words, no pictures, no named step), it says so.</li>
     </ul>
@@ -803,7 +810,7 @@ Rewatch.enterFullscreen().then(() =&gt; jsPsych.run([trial, openQuestion, attent
     <h3>Browsers and devices</h3>
     <ul class="sq">
       <li><details class="more"><summary>Only studies that run in a web browser</summary><div><p>A program on the participant's computer (PsychoPy on a computer, E-Prime, MATLAB) cannot load Rewatch. PsychoPy online was tried once, on a small study served from a computer: it records and replays. It draws on a canvas, so name its steps with <code>Rewatch.mark</code>. Not tried: Pavlovia itself, a real Builder export, OSWeb.</p></div></details></li>
-      <li><details class="more"><summary>Chrome and Firefox are tested</summary><div><p>Every test passes in Chrome and in Firefox, on a computer. In WebKit, the engine of Safari, every test passes but the one on sound. Run on 21 December 2026. Not tried: Safari itself, Edge, phones. The tests use plain web pages, jsPsych 7.3.4 and React 18. Tried once outside the tests: jsPsych 6.3.1 and 8.3.0, lab.js 20.2.4, PsychoJS 2024.2.4, a page with jQuery.</p></div></details></li>
+      <li><details class="more"><summary>Chrome and Firefox are tested</summary><div><p>Every test passes in Chrome and in Firefox, on a computer. In WebKit, the engine of Safari, every test passes but the one on sound. Run on 23 December 2026. A session recorded in Chrome was also replayed in Firefox and in WebKit, by hand: same page at the end. Not tried: Safari itself, Edge, phones. The tests use plain web pages, jsPsych 7.3.4 and React 18. Tried once outside the tests: jsPsych 6.3.1 and 8.3.0, lab.js 20.2.4, PsychoJS 2024.2.4, a page with jQuery.</p></div></details></li>
       <li><details class="more"><summary>Phones and tablets</summary><div><p>There is no F key, so the full screen guard turns itself off. The data say so. A tap is recorded as a click. Swipes are not replayed.</p></div></details></li>
       <li><details class="more"><summary>A study inside a frame of another site</summary><div><p>Some survey tools show a study this way. Full screen may then be forbidden. The guard turns itself off, the study goes on, and the data say so.</p></div></details></li>
       <li><details class="more"><summary>Windows of the browser</summary><div><p><code>alert</code>, <code>confirm</code>, <code>prompt</code> and the microphone permission take the keyboard. The "you left" page can appear right after them. The answers to <code>confirm</code> and <code>prompt</code> are kept and given back in the replay.</p></div></details></li>
@@ -828,7 +835,9 @@ Rewatch.enterFullscreen().then(() =&gt; jsPsych.run([trial, openQuestion, attent
       <li><details class="more"><summary>Keys and clicks made by a script from outside</summary><div><p>Some bots work this way. They are recorded and counted, but not given back to the study. The replay then stops matching, and says so. Keys and clicks made by your own study's code are made again by your study.</p></div></details></li>
       <li><details class="more"><summary>A file read from an address that does not end like a file</summary><div><p>Your study's code reads <code>/api/media?id=3</code>, or a Google Drive link. In the replay this read is not made again: it could write on your server. If the answer was too large to keep (over 200,000 characters, or not text), the study gets an empty one. Give such files an address that ends with their kind (<code>.mp3</code>, <code>.png</code>, <code>.json</code>).</p></div></details></li>
       <li><details class="more"><summary>Not every session replays to the end</summary><div><p>Tried on 57 recorded sessions of a chess study, where pieces are dragged with the mouse or a finger (33 by people, 24 by a scripted player): 47 match to the end. In the 10 others, one screen or many differ from some moment on, and the replay says so. The flags and the table do not use the replay.</p></div></details></li>
-      <li><details class="more"><summary>Fonts</summary><div><p>The replay uses the fonts of your computer. A line can wrap at another place.</p></div></details></li>
+      <li><details class="more"><summary>Fonts</summary><div><p>The replay uses the fonts of your computer. A line can wrap at another place. Each click still goes to the element it was made on, not to what is drawn under the pointer; when the two differ, the page says so under "To know". What your study does when the pointer passes over an element follows the place of the pointer, and can then differ.</p></div></details></li>
+      <li><details class="more"><summary>What the browser does by itself after a key or a press</summary><div><p>The replay gives your study the same events, on the same elements. It cannot make the browser act as for a real hand. So a line of a menu chosen with the mouse is marked at the press in the session, and a moment later in the replay. A field gets its text from the recording, not from the keys. Tab does not move the keyboard to the next field: the field that got it in the session gets it. A study that listens to <code>focus</code> or <code>blur</code> can differ; the state of the page then stops matching, and the page says so.</p></div></details></li>
+      <li><details class="more"><summary>A page changed by the participant's browser</summary><div><p>An extension can add elements to the page or change its styles. The element a click was made on may then not be found in the replay, or the state may differ from the start. The page says so. It cannot tell this from a copy of the study that is not the right version.</p></div></details></li>
       <li><details class="more"><summary>Animated images</summary><div><p>CSS animations follow the clock of the replay. An animated image (a GIF, an animation inside an SVG) follows the clock of your computer: it is not replayed moment by moment.</p></div></details></li>
     </ul>
     <h3>Good to know</h3>

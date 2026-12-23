@@ -18,6 +18,10 @@ attention answer. The last column, "look_at", names the reasons to rewatch a ses
                                                  also writes, in another folder, a copy of each recording without the
                                                  browser's name, the language, the time zone and the size of the screen
 
+The replay page can save what it found for a session (button "Save this check"). Put those small files in the same
+folder as the data: the column "replay_check" then says, for each session, whether its replay was the same as the
+recording, and "look_at" names the first difference. A session whose check is not there is "not checked".
+
 A data file is what Rewatch.data() gave, alone or inside your own data file (any field): a .json file, a .txt file
 of JATOS, or a .csv file of PsychoJS with a column "rewatch". Nothing else is needed: Python 3.8 or later, no package
 to install.
@@ -91,10 +95,16 @@ COLUMNS = {
     "events_made_by_code": "share of keys and clicks that did not come from a keyboard or a mouse",
     "automated_browser": "the browser said it was driven by a program",
     "replayable": "the file has what a replay needs (a seed, and Rewatch loaded before any library); it does not say that the replay was checked",
+    "state_kept": "the file keeps the state of the page with each key and click (format 2): the replay can then check that each click reached its element and left it as in the session; without it, only the words, pictures and steps are compared",
+    "events_without_target": "keys, clicks and field changes of the participant for which the file does not say on which element they were made: the replay cannot give them back (a box ticked in a private part is one, by design)",
+    "replay_check": "what the replay page found for this session, when its check was saved next to the data (button 'Save this check'): 'not checked', 'same, to the end', 'same so far (to 1:20)', 'cannot tell', or the number of differences and the time of the first",
+    "replay_to_know": "how many kinds of things the replay page listed under 'To know' for this session (the pointer not on what was clicked, an answer of the server that was not kept...)",
     "look_at": "the reasons to rewatch this session",
 }
 
 ACTS = {"keydown", "pointerdown", "click", "input", "move", "scroll"}
+# The events that are made on an element of the page: the replay gives each one back to that element.
+TARGETED = {"keydown", "pointerdown", "pointerup", "click", "dblclick", "contextmenu", "input", "change"}
 
 
 # What "--share <folder>" leaves out of each copy: the name of the browser, the language, the time zone, the size of the screen.
@@ -139,7 +149,7 @@ def intervals(events, opens, closes):
     return out
 
 
-def summarise(d, name):
+def summarise(d, name, check=None):
     ev = sorted(d.get("events") or [], key=lambda e: e.get("t", 0))
     # A long text typed letter by letter is saved as what each key added ("ad") or took off ("cut"): the whole text
     # is put back on each event.
@@ -281,9 +291,32 @@ def summarise(d, name):
     if inputs and RULES["code_events_over"] is not None and by_code / len(inputs) > RULES["code_events_over"]:
         look.append("keys or clicks made by code")
 
-    # can it be replayed?
+    # can it be replayed, and can the replay check itself?
     first = next((e for e in ev if e["e"] == "open"), {})
     row["replayable"] = d.get("seed") is not None and first.get("first_script") is not False
+    try:
+        row["state_kept"] = float(d.get("format") or 1) >= 2
+    except (TypeError, ValueError):
+        row["state_kept"] = False
+    no_target = sum(1 for e in mine if e["e"] in TARGETED and not e.get("tg"))
+    row["events_without_target"] = no_target
+    if no_target:
+        look.append(f"{no_target} event{'s' if no_target > 1 else ''} with no element (not replayed)")
+    # what the replay page found, when its check was saved next to the data
+    row["replay_check"], row["replay_to_know"] = "not checked", ""
+    if check is not None:
+        diffs, to = check.get("differences") or [], check.get("checked_to_ms") or 0
+        clock = f"{int(to // 60000)}:{int(to // 1000 % 60):02d}"
+        row["replay_to_know"] = len(check.get("notes") or [])
+        if diffs:
+            row["replay_check"] = f"{len(diffs)} difference{'s' if len(diffs) > 1 else ''}, first at {diffs[0].get('at', '?')}"
+            look.append(f"the replay differs from the recording (first at {diffs[0].get('at', '?')}: {str(diffs[0].get('text', ''))[:80]})")
+        elif check.get("verdict") == "same":
+            row["replay_check"] = "same, to the end" if check.get("complete") else f"same so far (to {clock})"
+        else:
+            row["replay_check"] = "cannot tell"
+        if not diffs and not check.get("state_compared"):
+            row["replay_check"] += " (words, pictures and steps only)"
     row["look_at"] = "; ".join(look)
     return row
 
@@ -360,8 +393,23 @@ def main(argv):
             sys.exit(f"{share} already has {len(taken)} file(s) of the same name ({taken[0]}). Nothing was written: give an empty or a new folder.")
         share.mkdir(parents=True, exist_ok=True)
     rows, skipped = [], []
+    # The checks saved from the replay page ("Save this check"): each one belongs to the session that started at the
+    # same moment with the same seed. They are not data files: never summarised, never copied by --share.
+    checks, check_files = {}, set()
     for path in paths:
-        if path.name == "index.json":
+        if path.suffix.lower() != ".json":
+            continue
+        try:
+            c = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            continue
+        if isinstance(c, dict) and c.get("rewatch_replay_check"):
+            check_files.add(path)
+            key = (c.get("started"), c.get("seed"))
+            if key not in checks or (c.get("checked_to_ms") or 0) >= (checks[key].get("checked_to_ms") or 0):
+                checks[key] = c     # of two checks of one session, the one that went further
+    for path in paths:
+        if path.name == "index.json" or path in check_files:
             continue
         try:
             d = read_data(path)
@@ -371,7 +419,7 @@ def main(argv):
         if d is None:
             skipped.append(f"{path.name}: no Rewatch data in it")
             continue
-        rows.append(summarise(d, path.name))
+        rows.append(summarise(d, path.name, checks.get((d.get("started"), d.get("seed")))))
         if share is not None:
             # A copy to share: the Rewatch part alone, without what describes the participant's computer. The date of
             # the session and everything that was typed are still in it: read the copies before sharing them.
@@ -392,7 +440,7 @@ def main(argv):
             w.writerows(rows)
         print(f"{out} written: {len(rows)} sessions, {len(cols)} columns")
     show = ["file", "duration_min", "finished", "away_s", "longest_silence_s", "pointer_jumps", "fast_answers",
-            "text_appearing_at_once", "hidden_word_in_answer", "attention", "look_at"]
+            "text_appearing_at_once", "hidden_word_in_answer", "attention", "replay_check", "look_at"]
     widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in show}
     print("  ".join(c.ljust(widths[c]) for c in show))
     for r in rows:

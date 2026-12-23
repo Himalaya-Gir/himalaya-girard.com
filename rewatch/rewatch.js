@@ -21,6 +21,7 @@
   'use strict';
   if (window.Rewatch && window.Rewatch.version) return;   // already loaded (an element of the page with the id "Rewatch" is not it)
   var VERSION = '1.0.0';
+  var FORMAT = 2;   // the format of the data: 2 since the state of the page is kept with the events (see DATA_FORMAT.md)
   var AUTHOR = 'Himalaya Girard', LICENSE = 'Apache-2.0', CITE = 'Girard, H. (2026). Rewatch: see what each online participant really did (version 1.0.0) [Computer software].';
   var CREDIT = 'Recorded with Rewatch ' + VERSION + ', created and written by ' + AUTHOR + ' (Copyright 2026 ' + AUTHOR + ', Apache License 2.0). If you use Rewatch or build on it, cite: ' + CITE;
   var RealDate = Date, realNow = Date.now;   // the computer's clock, for Rewatch's own use
@@ -171,7 +172,7 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
-  var SEED = null;
+  var SEED = null, DRAWS = 0;   // DRAWS: how many numbers the study has drawn so far (noted with each screen, and compared in the replay)
   try {
     if (REPLAY) SEED = typeof REC.seed === 'number' ? REC.seed : null;
     else if (CFG.seedRandom) {
@@ -179,7 +180,7 @@
       else if (window.crypto && crypto.getRandomValues) SEED = crypto.getRandomValues(new Uint32Array(1))[0];
       else SEED = (realNow.call(RealDate) ^ (Math.random() * 4294967296)) >>> 0;
     }
-    if (SEED !== null) Math.random = mulberry32(SEED);
+    if (SEED !== null) { var seeded = mulberry32(SEED); Math.random = function random() { DRAWS++; return seeded(); }; }
   } catch (e) {}
 
   // The kinds of events that start something in the study (a key, a click, an answer of the server, a sound that
@@ -438,13 +439,14 @@
       else if (a < Infinity) {
         var it = stream[VT.cursor++]; VT.now = Math.max(VT.now, it.t);
         if (it.f || (ANCHOR[it.ev.e] && !it.ev.u)) { VT.anchor = VT.cursor; VT.base = it.t; }
+        if (it.f || it.ev.e !== 'move') for (var aw = 0; aw < afterWait.length; aw++) afterWait[aw].left--;   // one thing more has been lived since those events
         if (it.f) {
           var tm = VT.timers.get(VT.bySeq.get(it.f));
           if (tm) { VT.lag = it.lag || 0; runTimer(tm); VT.lag = 0; }
           else if (nameCount[it.name]) { VT.missed++; if (VT.missedAt === undefined) VT.missedAt = it.t; }   // a timer of the study that the replay does not have: the replay has left the recording
-          else VT.foreign++;                          // a timer that was never the study's (an extension, an automation tool)
+          else { VT.foreign++; if (VT.foreignAt === undefined) VT.foreignAt = it.t; }   // a timer that the study never set here: not the study's (an extension, an automation tool), or a part of the study that did not run
         }
-        else { try { apply(it.ev); } catch (e) { try { console.error('Rewatch replay: an event could not be given back', it.ev, e); } catch (y) {} } }
+        else { try { apply(it.ev); } catch (e) { tell('diff', 'error', it.ev, 'An event of the recording (' + it.ev.e + ') could not be given back: ' + String((e && e.message) || e).slice(0, 160)); try { console.error('Rewatch replay: an event could not be given back', it.ev, e); } catch (y) {} } }
       } else return false;
       return true;
     };
@@ -467,7 +469,7 @@
       for (i = 0; j >= 0 && VT.cursor <= j && i < 500000; i++) {
         it = stream[VT.cursor];
         if (it.ev && INPUTS[it.ev.e] && !it.ev.u) return;
-        if (it.f && !VT.bySeq.has(it.f)) { if (nameCount[it.name] === undefined && !VT.extras.length) { VT.cursor++; VT.foreign++; continue; } return; }
+        if (it.f && !VT.bySeq.has(it.f)) { if (nameCount[it.name] === undefined && !VT.extras.length) { VT.cursor++; VT.foreign++; if (VT.foreignAt === undefined) VT.foreignAt = it.t; continue; } return; }
         if (it.ev && it.ev.e === 'media' && VT.pendingHold && VT.pendingHold(it.t)) return;   // a picture or a sound that is not here yet
         VT.step();
       }
@@ -493,7 +495,7 @@
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return VT.vis; } });
       Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return VT.vis === 'hidden'; } });
       document.hasFocus = function () { return VT.focus; };
-      if (REC.device && REC.device.dpr) Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function () { return REC.device.dpr; } });
+      if (REC.device && REC.device.dpr) { VT.dpr = REC.device.dpr; Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function () { return VT.dpr; } }); }
     } catch (e) {}
 
     // What the participant's device said about its pointer (a mouse, a touch screen). A study that asks at its start
@@ -588,6 +590,11 @@
     var BLOCK = ['keydown', 'keyup', 'keypress', 'input', 'change', 'pointerdown', 'pointerup', 'pointermove', 'mousedown', 'mouseup', 'mousemove', 'click', 'dblclick',
       'contextmenu', 'scroll', 'wheel', 'resize', 'blur', 'focus', 'focusin', 'focusout', 'visibilitychange', 'touchstart', 'touchend', 'touchmove', 'paste', 'copy', 'cut', 'beforeunload', 'pagehide'];
     VT.inStep = true;   // false while the replay page is not driving the study: a focus change then comes from the viewer
+    VT.swallow = null;
+    window.addEventListener('click', function (e) {
+      if (!VT.swallow || e.target !== VT.swallow) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+    }, true);
     BLOCK.forEach(function (type) {
       window.addEventListener(type, function (e) {
         if (!e.isTrusted) return;
@@ -831,6 +838,7 @@
       if (o) for (var k in o) if (o[k] !== undefined) ev[k] = o[k];
       EVENTS.push(ev);
       if (e !== 'res') ordN++;
+      if (e === 'move') ordM++;
       // While the page is still being read, a reading of a clock belongs to the opening of the page: the replay
       // lives the events of that time only once the page is read.
       if (e === 'dom_ready') anchorsOn = true;
@@ -849,17 +857,21 @@
     clock: 'not in the events: the list "clock" of the file. Three numbers each time the study read the page\'s clock (performance.now()) later than the moment its key, click or timer began, or later than the reading before: its place in the session (the difference from the entry before), which reading it was at that place (0 for the first), and how many tenths of a millisecond after that moment.',
     time: 't: milliseconds since the page opened. The page opened at time_origin (milliseconds since 1 January 1970, UTC).',
     tg: 'the element concerned, as a CSS path (an id when it has one, else its place in the page)',
+    format: 'the top of the file says "format": 2 when the state of the page is kept (el, af, s, y, rd below). A file without it was made before, and replays with the words, pictures and steps compared only.',
+    el: 'on a key going down, a press, a release, a click and a field change made by a person: the element as the event reached it. Seven parts separated by "|": what is ticked, selected or disabled (c, d, s, i and a number for each chosen line of a menu); a fingerprint of its value; of its attributes; of its style; of its first words; of the elements it sits in (up to four); then its tag, id and classes. Left out in a private part.',
+    af: 'the same element once the study had answered the event, in the same form: "=" when nothing of it changed, "gone" when it is no longer in the page. an: how many other events (pointer moves left out) and timer runs were noted before that look, when there were any. Left out when the look could not be taken (the study ended first).',
+    state: 'the state of the page changed and its words did not: h, s, y, rd as in "screen"',
     u: '1 when the event was made by code and not by a person (the page itself, or an injected script)',
     open: 'Rewatch started: nav (navigate, reload, back_forward), wd and ht (the window), first_script (false when Rewatch was not the first script: the replay may not match)',
     dom_ready: 'the page is read', loaded: 'the page and its files are loaded',
     keydown: 'a key goes down: k (the key), c (the physical key), kc (its old numeric code), r 1 when held (auto-repeat), m modifiers (S shift, C ctrl, A alt, M meta), tg',
     keyup: 'a key comes up: k, c, m, tg',
-    input: 'a field changed: tg, v (the whole text or value after the change, pasted text included; for a text already 20 characters long, ad, what was added at its end, or cut, how many characters were taken off its end), or on (a box, checked or not), or files (how many files were chosen, never their names); it (how: insertText, deleteContentBackward, insertFromPaste...); ty (the kind of field, when it is not plain text: range, select-one, checkbox...). A password field gives len only, never its text.',
+    input: 'a field changed: tg, sel (for a menu where several lines can be chosen: the numbers of the chosen lines), v (the whole text or value after the change, pasted text included; for a text already 20 characters long, ad, what was added at its end, or cut, how many characters were taken off its end), or on (a box, checked or not), or files (how many files were chosen, never their names); it (how: insertText, deleteContentBackward, insertFromPaste...); ty (the kind of field, when it is not plain text: range, select-one, checkbox...). A password field gives len only, never its text.',
     change: 'a field was committed (a menu, a slider, a box): tg, v or on',
-    pointerdown: 'a button of the mouse goes down: x, y (pixels in the window), b (which button, when not the main one), pt (touch or pen), tg',
+    pointerdown: 'a button of the mouse goes down: x, y (pixels in the window), b (which button, when not the main one), pt (touch or pen), m (modifiers held), tg, nm 1 when no "mousedown" followed (a disabled button, or a press the study cancelled)',
     pointerup: 'it comes up: same fields',
-    click: 'a click: x, y, tg, txt (the text of the button or link, 60 characters); dblclick, contextmenu (right click): same',
-    move: 'the pointer moved: x, y (one position every moveEveryMs; every position while a button is held; the first one on each new element; the latest one right before a key)',
+    click: 'a click: x, y, tg, m (modifiers held), dt (2 for the second click of a double click), txt (the text of the button or link, 60 characters); dblclick, contextmenu (right click): same',
+    move: 'the pointer moved: x, y (one position every moveEveryMs; every position while a button is held; the first one on each new element, with ov, the tag, id and classes of that element; the latest one right before a key)',
     scroll: 'something scrolled: tg (document or the element), top, left, max',
     resize: 'the window changed size: wd, ht, dpr',
     window_blur: 'the browser window lost the keyboard (another app, another desktop, another window)', window_focus: 'it has it again',
@@ -870,7 +882,7 @@
     return: 'the participant came back: reason, ms (time away)',
     paste: 'paste, copy, cut: tg, len (number of characters, never the text)',
     focusin: 'a field got the keyboard: tg',
-    screen: 'what is on screen changed: h (a fingerprint of the words and of the pictures shown), words, txt (the first 160 characters of the words)',
+    screen: 'what is on screen changed: h (a fingerprint of the words and of the pictures shown), words, txt (the first 160 characters of the words), s (a fingerprint of the state of the page: classes, values, what is ticked, selected or disabled, attributes), y (a fingerprint of the styles written on the elements), rd (how many random numbers the study had drawn)',
     note: 'something the study wanted to keep with Rewatch.note(name, data), that is not a step: name, then the fields of data',
     mark: 'a step named by the study with Rewatch.mark(name, data): name, then the fields of data',
     trap: 'a hidden sentence was made for a question: key, word',
@@ -950,6 +962,78 @@
   function on(target, type, fn, opts) {
     try { target.addEventListener(type, function (e) { try { fn(e); } catch (x) {} }, opts === undefined ? true : opts); } catch (x) {}
   }
+
+  /* ------------------------------------------------------------------ the state of an element, as a short text */
+  // What makes a replay faithful is not only where a click went, but what it changed. With each key, click and field
+  // change of a person, two short texts are kept: the element as the event reached it ("el"), and the same element
+  // once the study had answered ("af"). The replay takes the same two texts and compares. Nothing of a private part
+  // is in them, and a value is only there as a fingerprint.
+  // Seven parts, separated by "|": what is ticked, selected or disabled (c, d, s, and i with a number for each chosen
+  // line of a menu); a fingerprint of its value (a field); of its other attributes; of its style; of its first words;
+  // of the elements it sits in (up to four: their tag, id, classes and style); then its own tag, id and classes.
+  function nameOf(el) {
+    try {
+      if (!el || el.nodeType !== 1) return '';
+      var c = typeof el.className === 'string' ? el.className : (el.getAttribute('class') || '');
+      c = c.replace(/\s+/g, ' ').trim();
+      return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (c ? '.' + c.slice(0, 80) : '');
+    } catch (e) { return ''; }
+  }
+  // A style as written on an element, without the prefix some browsers add to a property (-webkit-user-select).
+  function styleText(v) { return String(v == null ? '' : v).replace(/(^|[\s;:(,])-(?:webkit|moz|ms|o)-/g, '$1'); }
+  function printOf(el) {
+    try {
+      if (!el || el.nodeType !== 1 || isPrivate(el)) return undefined;
+      var f = '', v = '', a = [], y = '', t = '', at = el.attributes, i;
+      if (el.checked === true) f += 'c';
+      if (el.disabled === true) f += 'd';
+      if (el.selected === true) f += 's';
+      if (el.tagName === 'SELECT') for (i = 0; i < el.options.length && i < 500; i++) if (el.options[i].selected) f += 'i' + i;
+      if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') && el.type !== 'file') v = isSecret(el) ? '*' : hash(String(el.value));
+      for (i = 0; at && i < at.length && i < 60; i++) {
+        var n = at[i].name;
+        if (n === 'style') y = hash(styleText(at[i].value)); else if (n !== 'class' && n !== 'id' && n !== 'value') a.push(n + '=' + at[i].value);
+      }
+      if (el !== document.body && el !== document.documentElement) t = hash(String(el.textContent || '').slice(0, 2000).replace(/\s+/g, ' ').trim().slice(0, 200));
+      // the elements it sits in, up to four: a click on the mark inside a dot changes the class of the dot, not of the mark
+      var up = '', par = el.parentElement;
+      for (i = 0; par && i < 4 && par !== document.body && par !== document.documentElement; i++, par = par.parentElement) up += nameOf(par) + (par.disabled === true ? ' d' : '') + styleText(par.getAttribute('style')) + '>';
+      return f + '|' + v + '|' + (a.length ? hash(a.sort().join('\n')) : '') + '|' + y + '|' + t + '|' + (up ? hash(up) : '') + '|' + nameOf(el);
+    } catch (e) { return undefined; }
+  }
+  // The element an event is said to be on (the one "tg" names).
+  function targetOf(e) { var el = e.target; if (el && el.nodeType === 3) el = el.parentElement; return el && el.nodeType === 1 ? el : null; }
+  // Logs an event of a person with the text of its element, and asks for the second text a moment later: once the
+  // study's own handlers, and what they started at once, are done. "an" counts what was noted in between (other
+  // events, pointer moves left out, and runs of timers), so that the replay looks at the same moment.
+  var afterQ = [], afterTimer = null, ordM = 0;   // ordM: how many pointer moves were logged
+  function logWith(kind, e, o) {
+    var el = null;
+    if (REPLAY) { given(kind, e); return log(kind, o); }
+    try { if (e.isTrusted !== false && !ENDED) { el = targetOf(e); var p = el ? printOf(el) : undefined; if (p === undefined) el = null; else o.el = p; } } catch (x) { el = null; }
+    var ev = log(kind, o);
+    try {
+      if (ev && el) {
+        afterQ.push([ev, el, ordN - ordM, TM.length]);
+        if (afterTimer === null) afterTimer = realST.call(window, afterFlush, 0);
+      }
+    } catch (x) {}
+    return ev;
+  }
+  function afterFlush() {
+    afterTimer = null;
+    var q = afterQ; afterQ = [];
+    if (ENDED) return;   // after Rewatch.finish(): nothing more is written
+    for (var i = 0; i < q.length && i < 200; i++) {
+      try {
+        var ev = q[i][0], el = q[i][1], p = document.documentElement.contains(el) ? printOf(el) : 'gone';
+        if (p === undefined) continue;
+        ev.af = p === ev.el ? '=' : p;
+        var n = (ordN - ordM - q[i][2]) + (TM.length - q[i][3]) / 4;
+        if (n > 0) ev.an = n;
+      } catch (x) {}
+    }
+  }
   // Rewatch's own small waits. They are not timers of the study, and are kept apart from them.
   function later(fn, ms) {
     var safe = function () { try { fn(); } catch (x) {} };
@@ -991,17 +1075,18 @@
   });
   on(window, 'load', function () { log('loaded'); });
   on(window, 'keydown', function (e) {
-    if (secretKey(e)) return;
+    if (secretKey(e)) { if (REPLAY) given('keydown', e); return; }
     flushMove();
     var o = { k: e.key, c: e.code, kc: e.keyCode || undefined, m: mods(e) || undefined, tg: where(e) };
     if (e.repeat) o.r = 1;
-    log('keydown', flag(e, o));
+    logWith('keydown', e, flag(e, o));
   });
-  on(window, 'keyup', function (e) { if (secretKey(e)) return; log('keyup', flag(e, { k: e.key, c: e.code, kc: e.keyCode || undefined, m: mods(e) || undefined, tg: where(e) })); });
+  on(window, 'keyup', function (e) { if (REPLAY) given('keyup', e); if (secretKey(e)) return; log('keyup', flag(e, { k: e.key, c: e.code, kc: e.keyCode || undefined, m: mods(e) || undefined, tg: where(e) })); });
   var lastText = typeof WeakMap === 'function' ? new WeakMap() : null;
   function fieldEvent(name) {
     return function (e) {
       var el = origin(e);
+      if (REPLAY) given(name, e);
       if (!el || el.nodeType !== 1 || !('value' in el)) return;
       var o = { tg: where(e) };
       if (isPrivate(el)) { if (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && /^(text|search|email|tel|url|password|number)?$/.test(el.type))) o.len = String(el.value).length; }   // a private choice (a box, a list, a slider): nothing of it; a private text: its length
@@ -1017,10 +1102,13 @@
         else if (typeof was === 'string' && was.length >= 20 && val.length < was.length && was.lastIndexOf(val, 0) === 0) o.cut = was.length - val.length;
         else o.v = val;
         if (lastText) lastText.set(el, val);
+        // a menu where several lines can be chosen: its value names only the first, so each chosen line is kept
+        if (el.tagName === 'SELECT' && el.multiple) { o.sel = []; for (var si2 = 0; si2 < el.options.length && si2 < 2000; si2++) if (el.options[si2].selected) o.sel.push(si2); }
       }
       if (el.type && el.type !== 'text' && el.type !== 'textarea') o.ty = el.type;
       if (name === 'input' && e.inputType) o.it = e.inputType;
-      log(name, flag(e, o));
+      logWith(name, e, flag(e, o));
+      armSnap();   // a value, a box: no change of the page itself tells that the state changed
     };
   }
   on(window, 'input', fieldEvent('input'));
@@ -1029,11 +1117,13 @@
     var o = { x: px(e.clientX), y: px(e.clientY) };
     if (e.button) o.b = e.button;
     if (e.pointerType && e.pointerType !== 'mouse') o.pt = e.pointerType;
+    if (mods(e)) o.m = mods(e);   // shift, ctrl, alt or meta held with the button
     o.tg = pathOf(e.target);
     return flag(e, o);
   }
   function clickFields(e) {
     var o = pointerFields(e);
+    if (e.detail > 1) o.dt = e.detail;   // the second click of a double click says 2
     try {
       var ctl = e.target && e.target.closest ? e.target.closest('button,a,input,label,summary,select') : null;
       var words = ctl && (ctl.tagName !== 'INPUT' ? ctl.tagName !== 'SELECT' : /^(button|submit|reset)$/.test(ctl.type));   // a field's own value (a file name, an e-mail, a choice) is never taken
@@ -1044,11 +1134,17 @@
     } catch (x) {}
     return o;
   }
-  on(window, 'pointerdown', function (e) { log('pointerdown', pointerFields(e)); });
-  on(window, 'pointerup', function (e) { log('pointerup', pointerFields(e)); });
-  on(window, 'click', function (e) { log('click', clickFields(e)); });
-  on(window, 'dblclick', function (e) { log('dblclick', pointerFields(e)); });
-  on(window, 'contextmenu', function (e) { log('contextmenu', pointerFields(e)); });
+  // A press on a button that is disabled, or a press the study cancelled, gives the page a "pointerdown" and no
+  // "mousedown". Each press and release is marked "nm" (no mouse event) until its mouse event is seen, so that the
+  // replay does not make one up.
+  var lastDown = null, lastUp = null;
+  on(window, 'pointerdown', function (e) { var ev = logWith('pointerdown', e, pointerFields(e)); if (ev && !REPLAY && e.isTrusted !== false) { ev.nm = 1; lastDown = ev; } });
+  on(window, 'pointerup', function (e) { var ev = logWith('pointerup', e, pointerFields(e)); if (ev && !REPLAY && e.isTrusted !== false) { ev.nm = 1; lastUp = ev; } });
+  on(window, 'mousedown', function (e) { if (e.isTrusted !== false && lastDown) { delete lastDown.nm; lastDown = null; } });
+  on(window, 'mouseup', function (e) { if (e.isTrusted !== false && lastUp) { delete lastUp.nm; lastUp = null; } });
+  on(window, 'click', function (e) { logWith('click', e, clickFields(e)); });
+  on(window, 'dblclick', function (e) { logWith('dblclick', e, pointerFields(e)); });
+  on(window, 'contextmenu', function (e) { logWith('contextmenu', e, pointerFields(e)); });
   // The pointer: one position every moveEveryMs, every position while a button is held (a drag is kept whole), the
   // first position on each new element (so that hovering is exact), and the latest position right before a key.
   var lastMove = -1e9, pendingMove = null, lastOver = null;
@@ -1059,6 +1155,7 @@
     var now = clock(), o = flag(e, { x: px(e.clientX), y: px(e.clientY) });
     var crossed = e.target !== lastOver;   // the pointer went onto another element: that position is always kept, so that "hover" is replayed at the right moment
     lastOver = e.target;
+    if (crossed && !e.buttons && e.isTrusted !== false && !REPLAY) { var over = targetOf(e); if (over && !isPrivate(over)) o.ov = nameOf(over); }   // which element: the replay says when its pointer comes onto another one
     if (!e.buttons && !crossed && now - lastMove < CFG.moveEveryMs) { pendingMove = o; return; }
     pendingMove = null; lastMove = now;
     log('move', o);
@@ -1104,6 +1201,7 @@
           var rec = null;
           while (askedAt < asked.length && !rec) { if (asked[askedAt].kind === name) rec = asked[askedAt]; askedAt++; }
           if (rec && rec.t > VT.now) VT.now = rec.t;   // the time the participant took to answer it has passed
+          if (!rec) tell('diff', 'dialog', null, 'The study opened a small window of the browser here (' + name + ') that the recording does not have: it was answered with nothing.');
           log('dialog', { kind: name, r: rec ? rec.r : undefined });
           return name === 'alert' ? undefined : rec ? rec.r : name === 'confirm' ? false : null;
         }
@@ -1171,20 +1269,56 @@
     return out.join(' ');
   }
   function screenPrint() { return hash(screenText() + ' || ' + screenPictures()); }
+  // The state of the page, which its words do not tell: for each element its tag, id and classes, what is ticked,
+  // selected or disabled, the value of a field (as a fingerprint), and its attributes. Two fingerprints: "s" for all
+  // of these, "y" for the styles written on the elements (a colour or a place set by the study's code). A dot that
+  // is lit, a line that is picked, a button that is greyed are in here and not in the words. Private parts and
+  // secret fields are left out.
+  var STATE_SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, TITLE: 1, LINK: 1, META: 1 };
+  function statePrint() {
+    var out = [], sty = [];
+    try {
+      var list = document.body ? document.body.getElementsByTagName('*') : [], zones = document.querySelectorAll('[data-rewatch="private"]'), i, j, k;
+      for (i = 0; i < list.length && i < 6000; i++) {
+        var el = list[i], tag = el.tagName, hid = false;
+        if (STATE_SKIP[tag]) continue;
+        for (j = 0; j < zones.length && !hid; j++) hid = zones[j] === el || zones[j].contains(el);
+        if (hid) continue;
+        var line = tag, at = el.attributes;
+        if (el.checked === true) line += ' c';
+        if (el.disabled === true) line += ' d';
+        if (el.selected === true) line += ' s';
+        if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && el.type !== 'file' && !isSecret(el)) line += ' v' + String(el.value);
+        for (k = 0; at && k < at.length && k < 60; k++) {
+          var n = at[k].name;
+          if (n === 'style') sty.push(i + ' ' + styleText(at[k].value)); else if (n !== 'value' || tag !== 'INPUT') line += ' ' + n + '=' + at[k].value;
+        }
+        out.push(line);
+      }
+    } catch (e) {}
+    return { s: hash(out.join('\n')), y: hash(sty.join('\n')) };
+  }
+  // Everything the replay compares at one moment: the words and pictures, the state, the styles, and how many random
+  // numbers the study has drawn.
+  function stateNow() { var p = statePrint(); return { h: screenPrint(), s: p.s, y: p.y, rd: SEED !== null ? DRAWS : undefined }; }
+  var lastState = null, lastStyle = null;
   function snapshot() {
     notePasswords();
     if (document.readyState === 'loading') return;   // the page is still being read: its first screen is noted once it is whole
-    var txt = screenText(), h = hash(txt + ' || ' + screenPictures());   // = screenPrint(), with the words read once
-    if (h === lastHash) return;
-    lastHash = h;
-    log('screen', { h: h, words: txt ? txt.split(' ').length : 0, txt: txt.slice(0, 160) });
+    var txt = screenText(), h = hash(txt + ' || ' + screenPictures()), p = statePrint();   // h = screenPrint(), with the words read once
+    if (h === lastHash && p.s === lastState && p.y === lastStyle) return;
+    // "screen" when the words or the pictures changed; "state" when only the state did (no new chapter in the replay)
+    if (h !== lastHash) log('screen', { h: h, words: txt ? txt.split(' ').length : 0, txt: txt.slice(0, 160), s: p.s, y: p.y, rd: SEED !== null ? DRAWS : undefined });
+    else log('state', { h: h, s: p.s, y: p.y, rd: SEED !== null ? DRAWS : undefined });
+    lastHash = h; lastState = p.s; lastStyle = p.y;
+  }
+  function armSnap() {
+    if (!CFG.screens || REPLAY || snapTimer !== null) return;
+    snapTimer = later(function () { snapTimer = null; snapshot(); }, 300);
   }
   if (CFG.screens && !REPLAY) {   // in a replay the screens are compared at the moments the recording noted them
     try {
-      new MutationObserver(function () {
-        if (snapTimer !== null) return;
-        snapTimer = later(function () { snapTimer = null; snapshot(); }, 300);
-      }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'src', 'srcset', 'href'] });
+      new MutationObserver(armSnap).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true });
     } catch (e) {}
   }
 
@@ -1227,8 +1361,10 @@
   // Replay: an answer comes back when the replay reaches the place it had in the recording. A request made by the
   // study waits here until then.
   function waitOf(key) { return netWait[key] || (netWait[key] = { head: null, headDone: false, body: [], bodyDone: false }); }
+  var netAsked = {};
   function netArrived(e) {
     var w = waitOf(e.k + ' #' + (e.i || 1));
+    if (e.e === 'net' && !netAsked[e.k + ' #' + (e.i || 1)]) tell('diff', 'net', e, 'An answer of the server arrived here in the recording (' + String(e.k).slice(0, 100) + '); the study has not asked for it in the replay.');
     if (e.e === 'net') { w.headDone = true; if (e.x) w.bodyDone = true; if (w.head) { var f = w.head; w.head = null; f(); } }
     if (e.e === 'netbody' || e.x) { w.bodyDone = true; w.body.splice(0).forEach(function (g) { g(); }); }
   }
@@ -1384,6 +1520,9 @@
       var answer = function (b, st, ct, wait) { return memResponse(b, st, ct, wait, asked); };
       var id = fetchParts(input, init), key = id.k + ' #' + rankOf(id.k), rec = netRecs[key] || null, kept = netBodies[key] || null, w = waitOf(key);
       var isSend = id.m !== 'GET' && id.m !== 'HEAD';
+      netAsked[key] = 1;
+      if (!rec && !ENDED) tell('diff', 'net', null, 'The study asked the server for something here (' + String(id.k).slice(0, 100) + ') that it had not asked for in the recording' + (isSend ? '; it was answered with nothing, and not sent.' : '.'));
+      if (rec && rec.body === undefined && !rec.fail && kept && kept.pass && (isSend || !readsAFile(asked))) tell('note', 'net', rec, 'An answer of the server was not kept in the recording (' + String(id.k).slice(0, 100) + ', too large or not text): the study gets an empty one here.');
       var atHead = function () { return new Promise(function (r) { if (w.headDone) r(); else w.head = r; }); };
       var atBody = function () { return new Promise(function (r) { if (w.bodyDone) r(); else w.body.push(r); }); };
       if (!rec) {   // the recording has no answer for it (the session ended first): a send is answered here, a file is read again
@@ -1441,6 +1580,9 @@
       // answered here and never sent.
       var key = id ? id.k + ' #' + id.i : '', rec = id ? netRecs[key] || null : null;
       var isRead = !id || id.m === 'GET' || id.m === 'HEAD';
+      if (key) netAsked[key] = 1;
+      if (id && !rec && !ENDED) tell('diff', 'net', null, 'The study asked the server for something here (' + String(id.k).slice(0, 100) + ') that it had not asked for in the recording' + (isRead ? '.' : '; it was answered with nothing, and not sent.'));
+      if (rec && rec.pass && !(isRead && readsAFile(id.url))) tell('note', 'net', rec, 'An answer of the server was not kept in the recording (' + String(id.k).slice(0, 100) + ', too large or not text): the study gets an empty one here.');
       if (isRead && !(rec && (rec.body !== undefined || rec.fail)) && (!id || readsAFile(id.url))) {
         if (rec) { var xh = { t: rec.t, done: false }; VT.holds.push(xh); try { x.addEventListener('loadend', function () { xh.done = true; }); } catch (e) { xh.done = true; } }
         return XS.apply(this, arguments);
@@ -1983,7 +2125,7 @@
   function data(opts) {
     var events = EVENTS.slice().sort(function (a, b) { return a.t - b.t; });
     if (opts && opts.moves === false) events = events.filter(function (e) { return e.e !== 'move'; });
-    return { rewatch: VERSION, credit: CREDIT, started: STARTED, time_origin: ORIGIN, seed: SEED, page: PAGE, device: DEVICE,
+    return { rewatch: VERSION, format: FORMAT, credit: CREDIT, started: STARTED, time_origin: ORIGIN, seed: SEED, page: PAGE, device: DEVICE,
       settings: { fullscreen: CFG.fullscreen, key: CFG.key, moveEveryMs: CFG.moveEveryMs, readWpm: CFG.readWpm, seedRandom: !!CFG.seedRandom, media: MEDIA_ON, dates: !!CFG.dates, channels: CHANNELS || undefined },
       fullscreen: { mode: FS.mode === 'off' && CFG.fullscreen !== 'off' ? CFG.fullscreen : FS.mode, available: FS.available, exits: FS.exits.slice() },
       traps: TRAPS, attention: ATTENTION, moves_stopped: movesStopped || undefined, timers_stopped: tmStopped || undefined, dates_stopped: datesStopped || clkStopped || undefined,
@@ -2089,28 +2231,125 @@
   }
 
   /* ------------------------------------------------------------------ replay: giving a saved event back to the study */
-  function resolveEl(tg, x, y) {
+  // Nothing here is silent. When an event of the recording cannot be given back as it was (its element is not in the
+  // page, or is not the same, or does not end in the same state), the replay page is told, with the time: "diff" for
+  // what makes the replay differ from the session, "note" for what a viewer should know and may not matter.
+  var CHECKED = { events: 0, results: 0 }, STATEFUL = REPLAY && Number(REC.format) >= 2;
+  function tell(level, kind, e, text) {
+    try { if (HOST && HOST.onDiff) HOST.onDiff({ level: level, kind: kind, t: e && typeof e.t === 'number' ? e.t : VT.now, e: e ? e.e : '', tg: e && e.tg ? String(e.tg) : '', text: text }); } catch (x) {}
+  }
+  var EVENT_WORDS = { keydown: 'A key', keyup: 'The release of a key', pointerdown: 'A press of the mouse', pointerup: 'A release of the mouse', click: 'A click', dblclick: 'A double click', contextmenu: 'A right click',
+    input: 'A change of a field', change: 'A change of a field', scroll: 'A scroll', focusin: 'A field taking the keyboard', media: 'A sound or video event' };
+  function wordsOf(e) { return (EVENT_WORDS[e.e] || 'An event (' + e.e + ')') + (e.e === 'keydown' && e.k ? ' (' + (e.k === ' ' ? 'space' : e.k) + ')' : '') + (e.txt ? ' on "' + String(e.txt).slice(0, 30) + '"' : ''); }
+  // What differs between two texts of an element (see printOf), in words.
+  // The family of a browser, from its name. Two families do not write the same style in the same words.
+  function engineOf(agent) { agent = String(agent || ''); return /Firefox\//.test(agent) ? 'gecko' : /Chrome\/|Chromium\/|Edg\//.test(agent) ? 'blink' : /AppleWebKit\//.test(agent) ? 'webkit' : ''; }
+  function otherEngine() { var a = engineOf((REC.device || {}).agent); return !a || a !== engineOf(navigator.userAgent); }
+  function styleOnly(want, got) {
+    if (want === 'gone' || got === 'gone') return false;
+    var w = String(want).split('|'), g = String(got).split('|'), i;
+    for (i = 0; i < Math.max(w.length, g.length); i++) if (i !== 3 && w[i] !== g[i]) return false;
+    return w[3] !== g[3];
+  }
+  var OTHER_BROWSER = ' This replay is not in the browser of the participant, and two browsers do not write a style in the same words: it may be the same style.';
+  function tellPrints(kind, e, start, want, got) {
+    if (styleOnly(want, got) && otherEngine()) tell('note', kind, e, start + sayPrints(want, got) + '.' + OTHER_BROWSER);
+    else tell('diff', kind, e, start + sayPrints(want, got) + '.');
+  }
+  function sayPrints(want, got) {
+    if (got === 'gone') return 'in the recording the element was still in the page; here it is gone';
+    if (want === 'gone') return 'in the recording the element was gone from the page; here it is still there';
+    var w = String(want).split('|'), g = String(got).split('|'), wn = w.slice(6).join('|'), gn = g.slice(6).join('|'), out = [];
+    if (wn !== gn) out.push('it was "' + wn + '" in the recording, it is "' + gn + '" here');
+    if (w[0] !== g[0]) out.push('what is ticked, selected or disabled differs (' + (w[0] || 'nothing') + ' in the recording, ' + (g[0] || 'nothing') + ' here)');
+    if (w[1] !== g[1]) out.push('its value differs');
+    if (w[2] !== g[2]) out.push('its attributes differ');
+    if (w[3] !== g[3]) out.push('its style differs');
+    if (w[4] !== g[4]) out.push('its text differs');
+    if (w[5] !== g[5]) out.push('the elements it sits in (their classes, their style) differ');
+    return out.join('; ') || 'it differs';
+  }
+  // The element an event was made on: the one its path names. When it is not in the page the event is given to
+  // nothing else (no guess from the place of the pointer), and it is said.
+  function findEl(e) {
+    var tg = e.tg, list = null;
     if (tg === 'window') return window;
     if (tg === 'document') return document;
-    var el = null;
-    if (tg) { try { el = document.querySelector(tg); } catch (e) {} }
-    if (!el && x !== undefined) { try { el = document.elementFromPoint(x, y); } catch (e) {} }
-    return el || document.body || document.documentElement;
+    if (tg) { try { list = document.querySelectorAll(tg); } catch (x) { list = null; } }
+    if (!list || !list.length) {
+      tell('diff', 'no target', e, wordsOf(e) + ' had no element to go to: ' + (tg ? 'what it was made on (' + String(tg).slice(0, 120) + ') is not in the page here' : 'the recording does not say what it was made on') + '. It was not given to anything else.');
+      return null;
+    }
+    if (list.length > 1) tell('diff', 'target', e, wordsOf(e) + ': ' + list.length + ' elements of the page answer to the place it was made on (' + String(tg).slice(0, 120) + '); it was given to the first.');
+    return list[0];
+  }
+  // Giving one event of a person back. While it travels, Rewatch's own listener (the one that records) sees it first
+  // and takes the text of its element, at the same moment as in the session: "given" compares the two.
+  var CUR = null, afterWait = [];
+  // A line of a menu chosen with the mouse: the browser marks it at the press, and the replay when the menu says it
+  // changed (a moment later, before anything else of the study). For a press, a release and a click on such a line,
+  // "selected" is left out of the comparison.
+  function fair(e, print) { return /^(pointerdown|pointerup|click)$/.test(e.e) && /\|option[^|]*$/.test(String(print)) ? String(print).replace(/^[^|]*/, '') : print; }
+  function given(kind, ev) {
+    try {
+      var c = CUR;
+      if (!c || c.seen || c.kind !== kind || ev.isTrusted) return;
+      c.seen = true;
+      if (c.e.el === undefined) return;
+      var el = targetOf(ev), now = el ? printOf(el) : undefined;
+      if (now === undefined) return;
+      if (fair(c.e, now) === fair(c.e, c.e.el)) CHECKED.events++;
+      else tellPrints('target', c.e, wordsOf(c.e) + ' did not reach the element as it was in the recording: ', c.e.el, now);
+    } catch (x) {}
+  }
+  function give(e, el, ev) {
+    CUR = { e: e, kind: e.e, seen: false };
+    try { fire(el, ev); }
+    finally {
+      var c = CUR; CUR = null;
+      if (!c.seen) tell('diff', 'not delivered', e, wordsOf(e) + ' did not reach the page here (the browser does not give it to this element as it is now, a disabled button for one).');
+    }
+    if (e.af !== undefined && el && el.nodeType === 1) afterWait.push({ e: e, el: el, left: Number(e.an) || 0 });
+  }
+  // Once the study has answered an event: is its element as the recording left it?
+  function checkAfter(all) {
+    for (var i = 0; i < afterWait.length; i++) {
+      var w = afterWait[i];
+      if (w.left > 0 && !all) continue;
+      afterWait.splice(i--, 1);
+      try {
+        var want = w.e.af === '=' ? w.e.el : w.e.af, got = document.documentElement.contains(w.el) ? printOf(w.el) : 'gone';
+        if (got === undefined) continue;
+        if (fair(w.e, got) === fair(w.e, want)) CHECKED.results++;
+        else tellPrints('result', w.e, wordsOf(w.e) + ' did not leave its element as in the recording: ', want, got);
+      } catch (x) {}
+    }
   }
   function fire(el, ev) {
     try { Object.defineProperty(ev, 'timeStamp', { configurable: true, get: function () { return VT.now; } }); } catch (e) {}
     el.dispatchEvent(ev);
   }
-  var ptr = { x: null, y: null, over: null };
-  function moveTo(x, y) {
+  var ptr = { x: null, y: null, over: null, buttons: 0 };
+  var BUTTONS = [1, 4, 2];   // the main button, the middle one, the right one, as "buttons" counts them
+  // A mouse move made by code says "button 0", which WebKit (Safari) reads as "the main button is held": a menu
+  // shown as a list then chooses its lines as the pointer passes, as in a drag. In WebKit a move made with button -2
+  // says "no button" and still shows 0 to the study; the other browsers would show -2, so they keep 0.
+  var FREE_MOVE = 0;
+  try { if (new MouseEvent('mousemove', { button: -2 }).button === 0) FREE_MOVE = -2; } catch (e) {}
+  function moveTo(x, y, rec) {
     if (x === undefined || (ptr.x === x && ptr.y === y)) return;
     ptr.x = x; ptr.y = y;
     var el = null;
     try { el = document.elementFromPoint(x, y); } catch (e) {}
     el = el || document.body; if (!el) return;
-    var o = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window, pointerType: 'mouse', pointerId: 1, isPrimary: true };
+    // The element under the pointer is found from its place: when the page is not laid out as it was, "hover" goes to another element.
+    if (rec && STATEFUL && !ptr.buttons && el !== ptr.over) {
+      if (rec.ov !== undefined && rec.ov !== nameOf(el)) tell('note', 'hover', rec, 'The pointer came onto "' + rec.ov + '" in the recording, and onto "' + nameOf(el) + '" here.');
+      else if (rec.ov === undefined && ptr.over && !isPrivate(el)) tell('note', 'hover', rec, 'The pointer came onto "' + nameOf(el) + '" here, and stayed on the same element in the recording.');
+    }
+    var o = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, buttons: ptr.buttons, view: window, pointerType: 'mouse', pointerId: 1, isPrimary: true };
     if (el !== ptr.over) {   // the pointer goes from one element to another: what "hover" listens to
-      var old = ptr.over && document.contains(ptr.over) ? ptr.over : null, quiet = { bubbles: false, cancelable: false, composed: true, clientX: x, clientY: y, view: window, pointerType: 'mouse', pointerId: 1, isPrimary: true };
+      var old = ptr.over && document.contains(ptr.over) ? ptr.over : null, quiet = { bubbles: false, cancelable: false, composed: true, clientX: x, clientY: y, buttons: ptr.buttons, view: window, pointerType: 'mouse', pointerId: 1, isPrimary: true };
       ptr.over = el;
       if (old) {
         fire(old, new PointerEvent('pointerout', Object.assign({}, o, { relatedTarget: el }))); fire(old, new MouseEvent('mouseout', Object.assign({}, o, { relatedTarget: el })));
@@ -2121,9 +2360,23 @@
       for (var b = el; b && b.nodeType === 1 && !(old && b.contains(old)); b = b.parentElement) chain.unshift(b);
       chain.forEach(function (n) { fire(n, new PointerEvent('pointerenter', quiet)); fire(n, new MouseEvent('mouseenter', quiet)); });
     }
-    fire(el, new PointerEvent('pointermove', o));
-    fire(el, new MouseEvent('mousemove', o));
+    fire(el, new PointerEvent('pointermove', Object.assign({}, o, { button: -1 })));   // a move changes no button: -1, as the browser says
+    fire(el, new MouseEvent('mousemove', ptr.buttons ? o : Object.assign({}, o, { button: FREE_MOVE })));
   }
+  // Is the element an event is given to the one drawn under the pointer? When the page is not laid out as it was
+  // (another font, another size), the study still gets the click on its own element, and the viewer sees the pointer
+  // somewhere else: it is said.
+  function placeCheck(e, el) {
+    try {
+      if (e.x === undefined || (!e.x && !e.y) || el.nodeType !== 1) return;
+      var at = document.elementFromPoint(e.x, e.y);
+      if (!at || at === el || el.contains(at)) return;
+      var lab = at.closest ? at.closest('label') : null;
+      if (lab && lab.control === el) return;   // the click a label gives to its box
+      tell('note', 'place', e, wordsOf(e) + ' was given to its own element ("' + nameOf(el) + '"), which is not under the pointer here ("' + nameOf(at) + '" is): the page is not laid out as it was.');
+    } catch (x) {}
+  }
+  function inDisabled(el) { try { return !!(el.closest && el.closest('button:disabled, input:disabled, select:disabled, textarea:disabled, fieldset:disabled')); } catch (e) { return false; } }
   // Sets a field the way the browser does when a person types: through the browser's own setter, which a library
   // that watches its fields (React) cannot miss.
   function setNative(el, prop, v) {
@@ -2134,19 +2387,23 @@
     el[prop] = v;
   }
   function openHeight() { for (var i = 0; i < REC.events.length; i++) if (REC.events[i].e === 'open') return Number(REC.events[i].ht) || 0; return 0; }
+  var saidOnce = {};
   function apply(e) {
     if (e.u) return;   // made by the page's own code: the page makes it again by itself
-    var m = e.m || '', o, el;
+    var m = e.m || '', o, el, held = { shiftKey: m.indexOf('S') >= 0, ctrlKey: m.indexOf('C') >= 0, altKey: m.indexOf('A') >= 0, metaKey: m.indexOf('M') >= 0 };
     switch (e.e) {
       case 'keydown': case 'keyup': {
-        var ke = new KeyboardEvent(e.e, { key: e.k, code: e.c, repeat: !!e.r, bubbles: true, cancelable: true, composed: true, view: window,
-          shiftKey: m.indexOf('S') >= 0, ctrlKey: m.indexOf('C') >= 0, altKey: m.indexOf('A') >= 0, metaKey: m.indexOf('M') >= 0 });
+        var ke = new KeyboardEvent(e.e, Object.assign({ key: e.k, code: e.c, repeat: !!e.r, bubbles: true, cancelable: true, composed: true, view: window }, held));
         if (e.kc) { try { Object.defineProperty(ke, 'keyCode', { get: function () { return e.kc; } }); Object.defineProperty(ke, 'which', { get: function () { return e.kc; } }); } catch (x) {} }
-        el = resolveEl(e.tg);
-        fire(el, ke);
+        el = e.tg ? findEl(e) : null;
+        if (!el) {   // a key always goes somewhere: to the page itself, as when no field has the keyboard
+          if (e.tg) tell('note', 'key', e, wordsOf(e) + ' was given to the page itself instead.');
+          el = document.body || document.documentElement;
+        }
+        give(e, el, ke);
         if (e.e === 'keydown' && !ke.defaultPrevented && (String(e.k).length === 1 || e.k === 'Enter') && m.indexOf('C') < 0 && m.indexOf('M') < 0) {
           // what the browser does by itself after a key goes down: the old "keypress", and Enter in a one-field form
-          var kp = new KeyboardEvent('keypress', { key: e.k, code: e.c, repeat: !!e.r, bubbles: true, cancelable: true, composed: true, view: window, shiftKey: m.indexOf('S') >= 0, ctrlKey: m.indexOf('C') >= 0, altKey: m.indexOf('A') >= 0, metaKey: m.indexOf('M') >= 0 });
+          var kp = new KeyboardEvent('keypress', Object.assign({ key: e.k, code: e.c, repeat: !!e.r, bubbles: true, cancelable: true, composed: true, view: window }, held));
           var cc = e.k === 'Enter' ? 13 : String(e.k).charCodeAt(0);
           try { Object.defineProperty(kp, 'keyCode', { get: function () { return cc; } }); Object.defineProperty(kp, 'which', { get: function () { return cc; } }); Object.defineProperty(kp, 'charCode', { get: function () { return cc; } }); } catch (x) {}
           fire(el, kp);
@@ -2159,7 +2416,7 @@
         }
         break; }
       case 'focusin': {   // the field the participant was in gets the keyboard, as it had
-        el = e.tg ? resolveEl(e.tg) : null;
+        el = e.tg ? findEl(e) : null;
         if (HOST.embed || (HOST.typing && HOST.typing())) break;   // a film inside another page, or the viewer typing in the replay page: the keyboard is left alone
         if (el && el.nodeType === 1 && el.focus && el !== document.body && document.activeElement !== el) { try { el.focus({ preventScroll: true }); } catch (x) {} }
         break; }
@@ -2167,34 +2424,59 @@
         if (e.state === 'refused') { var pend = VT.pendingFs.shift(); if (pend) pend.rej(new Error(e.why || 'refused')); }
         break;
       case 'input': case 'change': {
-        el = e.tg ? resolveEl(e.tg) : null;
-        if (!el || el.nodeType !== 1 || !('value' in el)) break;
-        if (e.on !== undefined) setNative(el, 'checked', e.on);
+        if (!e.tg) {   // a box ticked in a private part: the recording does not say which
+          if (!saidOnce.priv) { saidOnce.priv = 1; tell('note', 'private', e, 'A choice made in a private part of the page is not in the recording: it is not given back, and the study does not get it here.'); }
+          break;
+        }
+        el = findEl(e);
+        if (!el) break;
+        if (el.nodeType !== 1 || !('value' in el)) { tell('diff', 'target', e, wordsOf(e) + ' was made on a field in the recording; what is at its place here ("' + nameOf(el) + '") is not a field. It was not given.'); break; }
+        if (Array.isArray(e.sel) && el.options) { for (var oi = 0; oi < el.options.length; oi++) el.options[oi].selected = e.sel.indexOf(oi) >= 0; }
+        else if (e.on !== undefined) setNative(el, 'checked', e.on);
         else if (e.v !== undefined) setNative(el, 'value', e.v);
         else if (e.ad !== undefined) setNative(el, 'value', String(el.value) + e.ad);
         else if (e.cut !== undefined) setNative(el, 'value', String(el.value).slice(0, Math.max(0, String(el.value).length - e.cut)));
-        fire(el, e.e === 'input' ? new InputEvent('input', { bubbles: true, composed: true, inputType: e.it || 'insertText' }) : new Event('change', { bubbles: true }));
+        // did the field take it? (a menu that has no such line, a slider with other limits, a text that is not the one typed on)
+        if (e.on !== undefined && el.checked !== !!e.on) tell('diff', 'value', e, wordsOf(e) + ': the box did not take the state it had in the recording.');
+        else if (e.on === undefined && e.v !== undefined && e.len === undefined && String(el.value) !== String(e.v)) tell('diff', 'value', e, wordsOf(e) + ': the field ("' + nameOf(el) + '") did not take the value it had in the recording.');
+        if (e.files !== undefined && !saidOnce.files) { saidOnce.files = 1; tell('note', 'file', e, 'The participant chose a file. Files are never recorded: the study gets none here.'); }
+        if (e.len !== undefined && !saidOnce.secret) { saidOnce.secret = 1; tell('note', 'secret', e, 'What was typed in a secret or private field is not in the recording: the field stays empty here.'); }
+        give(e, el, e.e === 'input' ? new InputEvent('input', { bubbles: true, composed: true, inputType: e.it || 'insertText' }) : new Event('change', { bubbles: true }));
         break; }
       case 'pointerdown': case 'pointerup': {
         if (!e.pt) moveTo(e.x, e.y);   // the pointer got there before the button went down
-        el = resolveEl(e.tg, e.x, e.y);
-        o = { bubbles: true, cancelable: true, composed: true, clientX: e.x, clientY: e.y, button: e.b || 0, buttons: e.e === 'pointerdown' ? 1 : 0, view: window, pointerType: e.pt || 'mouse', pointerId: 1, isPrimary: true };
-        fire(el, new PointerEvent(e.e, o));
-        fire(el, new MouseEvent(e.e === 'pointerdown' ? 'mousedown' : 'mouseup', o));
+        if (e.e === 'pointerdown') ptr.buttons = e.pt ? 0 : BUTTONS[e.b || 0] || 1;
+        el = findEl(e);
+        if (el) {
+          if (e.e === 'pointerdown') placeCheck(e, el);
+          o = Object.assign({ bubbles: true, cancelable: true, composed: true, clientX: e.x, clientY: e.y, button: e.b || 0, buttons: e.e === 'pointerdown' ? BUTTONS[e.b || 0] || 1 : 0, view: window, pointerType: e.pt || 'mouse', pointerId: 1, isPrimary: true }, held);
+          give(e, el, new PointerEvent(e.e, o));
+          // The mouse event that follows, unless the session had none (a disabled button, a press the study cancelled).
+          // A recording made before this was noted: none on a disabled button, as the browsers do.
+          if (!(e.nm || (!STATEFUL && inDisabled(el)))) fire(el, new MouseEvent(e.e === 'pointerdown' ? 'mousedown' : 'mouseup', o));
+        }
+        if (e.e === 'pointerup') ptr.buttons = 0;
         break; }
       case 'click': case 'dblclick': case 'contextmenu': {
-        el = resolveEl(e.tg, e.x, e.y);
-        if (e.e === 'click' && el.closest) {   // a click on the text of a label: the click on its box follows in the log
-          var lab = el.closest('label');
-          if (lab && lab.control && lab.control !== el && !lab.control.contains(el)) break;
-        }
-        fire(el, new MouseEvent(e.e, { bubbles: true, cancelable: true, composed: true, clientX: e.x, clientY: e.y, button: e.b || 0, detail: e.e === 'dblclick' ? 2 : 1, view: window }));
+        el = findEl(e);
+        if (!el) break;
+        placeCheck(e, el);
+        // A click on the text of a label: the browser then clicks the box by itself, and that second click is in the
+        // recording. Here the label gets its click, and the click it would make by itself is stopped (VT.swallow).
+        var lab = e.e === 'click' && el.closest ? el.closest('label') : null;
+        VT.swallow = lab && lab.control && lab.control !== el && !lab.control.contains(el) ? lab.control : null;
+        try { give(e, el, new MouseEvent(e.e, Object.assign({ bubbles: true, cancelable: true, composed: true, clientX: e.x, clientY: e.y, button: e.b || 0, detail: e.dt || (e.e === 'dblclick' ? 2 : 1), view: window }, held))); }
+        finally { VT.swallow = null; }
         break; }
-      case 'move': moveTo(e.x, e.y); break;
+      case 'move': moveTo(e.x, e.y, e); break;
       case 'scroll': {
-        el = e.tg === 'document' ? document.scrollingElement || document.documentElement : resolveEl(e.tg);
+        el = e.tg === 'document' ? document.scrollingElement || document.documentElement : findEl(e);
         if (!el || el === window || el === document) break;
         var max = el.scrollHeight - el.clientHeight;
+        if (e.max !== undefined && Math.abs(max - e.max) > 4 && !saidOnce['scroll ' + e.tg]) {
+          saidOnce['scroll ' + e.tg] = 1;
+          tell('note', 'layout', e, 'What is scrolled here (' + (e.tg === 'document' ? 'the page' : String(e.tg).slice(0, 80)) + ') is not as long as in the recording (' + e.max + ' pixels to scroll there, ' + max + ' here): the scroll is placed in proportion.');
+        }
         // On a phone the window grows when the address bar folds, but "max" is still counted with the first height: the
         // place is taken from the height of the whole page instead.
         var dv = REC.device || {}, ht0 = e.tg === 'document' && (dv.pointer_main === 'coarse' || (dv.touch > 0 && !dv.fine_pointer)) ? openHeight() : 0;
@@ -2203,7 +2485,7 @@
         if (e.left !== undefined) el.scrollLeft = e.left;
         fire(e.tg === 'document' ? document : el, new Event('scroll', { bubbles: e.tg === 'document' }));
         break; }
-      case 'resize': if (HOST.resize) HOST.resize(Number(e.wd) || 0, Number(e.ht) || 0); fire(window, new Event('resize')); break;
+      case 'resize': if (e.dpr) VT.dpr = e.dpr; if (HOST.resize) HOST.resize(Number(e.wd) || 0, Number(e.ht) || 0); fire(window, new Event('resize')); break;
       case 'window_blur': VT.focus = false; fire(window, new Event('blur')); break;
       case 'window_focus': VT.focus = true; fire(window, new Event('focus')); break;
       case 'visibility': VT.vis = e.v; fire(document, new Event('visibilitychange', { bubbles: true })); break;
@@ -2212,9 +2494,10 @@
         if (e.type === 'decoded' || e.type === 'resumed') { var mw = mediaWait[e.k]; if (mw) { delete mediaWait[e.k]; mw(); } else mediaEarly[e.k] = 1; break; }
         el = e.k.charAt(0) === '@' ? document.querySelector(e.k.slice(1)) : mediaByKey[e.k];
         if (el && el.dispatchEvent) fire(el, new Event(e.type));
+        else tell('diff', 'no target', e, 'A sound, a video or a picture reached a moment (' + e.type + ') in the recording; the study has not made it here, so it was told nothing.');
         break; }
       case 'net': case 'netbody': netArrived(e); break;   // the server's answer reaches the study here, as it did
-      case 'screen': if (HOST.onScreen) HOST.onScreen(e, screenPrint()); break;   // is the replay showing what the participant saw?
+      case 'screen': case 'state': if (HOST.onScreen) HOST.onScreen(e, e.s === undefined ? screenPrint() : stateNow()); break;   // is the replay showing what the participant saw, in the state it was in?
       case 'fs':
         if (VT.fs !== !!e.on) { VT.fs = !!e.on; fire(document, new Event('fullscreenchange', { bubbles: true })); }
         if (e.on) VT.pendingFs.splice(0).forEach(function (r) { r.res(); });
@@ -2222,7 +2505,7 @@
       default: break;
     }
   }
-  if (REPLAY) { try { window.__rewatchFrame = { version: VERSION, VT: VT, events: EVENTS, screenNow: screenPrint }; } catch (e) {} }
+  if (REPLAY) { try { VT.checkAfter = checkAfter; window.__rewatchFrame = { version: VERSION, format: FORMAT, VT: VT, events: EVENTS, screenNow: screenPrint, stateNow: stateNow, checked: CHECKED }; } catch (e) {} }
 
   /* ------------------------------------------------------------------ the public part */
   // Rewatch, by Himalaya Girard (Copyright 2026, Apache License 2.0). Keep the notice at the top of this file.
