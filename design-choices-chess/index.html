@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Design choices</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f7f1de;color:#2a1208;font:18px/1.5 system-ui,sans-serif;text-align:center}p{padding:0 24px;max-width:32em}</style>
+</head>
+<body>
+<p id="m" role="status">Opening</p>
+<script>
+// The pages are encrypted; their key is the end of the link, after "#", which a browser never sends to a server.
+// This page gives the key to sw.js, which opens the pages on this computer, then reloads as the viewer.
+(async () => {
+  const say = t => { document.querySelector('#m').textContent = t; }, key = location.hash.slice(1);
+  try {
+    if (!('serviceWorker' in navigator)) return say('This browser cannot open this page. Try Chrome, Safari or Firefox, not in a private window');
+    if (!key) return say('This page needs its full link, with the part after #');
+    const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    const sw = await new Promise(r => { const w = reg.active || reg.waiting || reg.installing; const ok = () => w.state === 'activated' && r(w); w.addEventListener('statechange', ok); ok(); });
+    const ok = await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = e => r(e.data); sw.postMessage(key, [c.port2]); });
+    if (!ok) return say('This link does not open this page. Ask for the current one');
+    const n = Number(sessionStorage.dc_tries || 0); sessionStorage.dc_tries = n + 1;
+    if (n > 2) { delete sessionStorage.dc_tries; return say('The page did not open. Reload it, or try another browser'); }
+    location.reload();
+  } catch (e) { say('The page did not open: ' + e.message); }
+})();
+</script>
+</body>
+</html>
